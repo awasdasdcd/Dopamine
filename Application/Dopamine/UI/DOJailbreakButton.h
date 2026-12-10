@@ -22,6 +22,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (nonatomic, getter=isEnabled) BOOL enabled;
 @property (nonatomic) BOOL didExpand;
+// 【auto-jailbreak】自动越狱模式：跳过包管理器选择弹窗，直接进入越狱流程
+@property (nonatomic) BOOL autoStart;
 @property (nonatomic, assign) pthread_mutex_t canStartJailbreak;
 
 - (instancetype)initWithAction:(UIAction *)actions;

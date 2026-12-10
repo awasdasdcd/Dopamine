@@ -53,7 +53,11 @@
     topPadding += 35;
     
     [self setupLog: topPadding];
-    [self setupPackageManagerPicker: topPadding];
+    // 【auto-jailbreak】自动越狱模式：不弹包管理器选择器，直接放行后续越狱流程。
+    // 手动模式保持原样：无已启用包管理器时弹选择器让用户确认。
+    if (!self.autoStart) {
+        [self setupPackageManagerPicker: topPadding];
+    }
     
     [NSLayoutConstraint deactivateConstraints:constraints];
 
@@ -76,7 +80,9 @@
         [self setupTitle];
     });
 
-    if ([[DOUIManager sharedInstance] enabledPackageManagerKeys].count > 0)
+    // 【auto-jailbreak】自动模式无条件放行闸门；手动模式仅在已有包管理器时放行，
+    // 否则等待选择器回调解锁。避免自动模式跳过选择器后 startJailbreak 永久阻塞。
+    if (self.autoStart || [[DOUIManager sharedInstance] enabledPackageManagerKeys].count > 0)
     {
         //we can start, unlock the mutex
         [self unlockMutex];

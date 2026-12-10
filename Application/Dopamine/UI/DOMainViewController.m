@@ -24,6 +24,9 @@
 @property DOActionMenuButton *updateButton;
 @property(nonatomic) BOOL hideStatusBar;
 @property(nonatomic) BOOL hideHomeIndicator;
+// 【auto-jailbreak】保留越狱按钮的 handler block 供启动时自动触发；autoStarted 防重复
+@property(nonatomic, copy) void (^jailbreakHandler)(UIAction *);
+@property(nonatomic) BOOL autoStarted;
 
 @end
 
@@ -133,7 +136,11 @@
     else
         jailbreakButtonImage = [UIImage systemImageNamed:@"lock.slash" withConfiguration:[DOGlobalAppearance smallIconImageConfiguration]];
     
-    self.jailbreakBtn = [[DOJailbreakButton alloc] initWithAction: [UIAction actionWithTitle:jailbreakButtonTitle image:jailbreakButtonImage identifier:@"jailbreak" handler:^(__kindof UIAction * _Nonnull action) {
+    // 【auto-jailbreak】把越狱流程抽成 block，按钮点击与启动自动触发共用同一份逻辑
+    __weak typeof(self) weakSelf = self;
+    self.jailbreakHandler = ^(__kindof UIAction * _Nonnull action) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
         [actionView hide];
         [self.jailbreakBtn expandButton: self.jailbreakButtonConstraints];
 
@@ -145,7 +152,9 @@
         
         [self startJailbreak];
         
-    }]];
+    };
+    UIAction *jailbreakAction = [UIAction actionWithTitle:jailbreakButtonTitle image:jailbreakButtonImage identifier:@"jailbreak" handler:self.jailbreakHandler];
+    self.jailbreakBtn = [[DOJailbreakButton alloc] initWithAction: jailbreakAction];
     self.jailbreakBtn.enabled = !isJailbroken && isSupported;
 
     [self.view addSubview:self.jailbreakBtn];
@@ -196,6 +205,29 @@
     [self.jailbreakBtn.button setTitle:[self jailbreakButtonTitle] forState:UIControlStateNormal];
 }
 
+// 【auto-jailbreak】启动即自动越狱：视图出现后延迟触发一次越狱按钮的完整流程，
+// 省去手动点击。仅在「未越狱 + 设备/系统受支持 + 未处于移除越狱模式」时执行。
+- (void)viewDidAppear:(BOOL)animated
+{
+    [super viewDidAppear:animated];
+    if (self.autoStarted) return;
+
+    DOEnvironmentManager *env = [DOEnvironmentManager sharedManager];
+    BOOL isJailbroken = [env isJailbroken] || [env isJailbrokenWithOtherJailbreak];
+    BOOL isSupported = [env isSupported];
+    BOOL removeEnabled = [[DOPreferenceManager sharedManager] boolPreferenceValueForKey:@"removeJailbreakEnabled" fallback:NO];
+    if (isJailbroken || !isSupported || removeEnabled) return;
+
+    self.autoStarted = YES;
+    // 自动模式：跳过包管理器选择弹窗
+    self.jailbreakBtn.autoStart = YES;
+    // 延迟 0.6s，等视图布局与环境检测稳定后再触发，避免抢跑
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 0.6 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        // 直接调用越狱 handler（与手动点击完全一致的流程）
+        if (self.jailbreakHandler) self.jailbreakHandler(nil);
+    });
+}
+
 - (void)startJailbreak
 {
     DOJailbreaker *jailbreaker = [[DOJailbreaker alloc] init];
@@ -204,7 +236,15 @@
     
     dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0), ^{
         if ([jailbreaker contiguousMappingWorkaroundNeeded]) {
-            
+
+            // 【auto-jailbreak】自动模式：直接应用 workaround，不弹确认框等用户点击。
+            // apply 会 crash backboardd 导致本进程被杀；重启后新一轮自动流程会真正执行越狱，
+            // 与手动点击 workaround 的行为完全一致。
+            if (self.jailbreakBtn.autoStart) {
+                [jailbreaker applyContiguousMappingWorkaround];
+                return;
+            }
+            else {
             cpu_subtype_t cpuFamily = 0;
             size_t cpuFamilySize = sizeof(cpuFamily);
             sysctlbyname("hw.cpufamily", &cpuFamily, &cpuFamilySize, NULL, 0);
@@ -231,6 +271,7 @@
                 [self presentViewController:contiguousMappingWorkaroundAlertController animated:YES completion:nil];
             });
             return;
+            }
         }
 
         //We need to get the preconfig mutex to start the jailbreak (self.jailbreakBtn.canStartJailbreak)
