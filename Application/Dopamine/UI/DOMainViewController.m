@@ -462,3 +462,5 @@
 }
 
 @end
+
+// auto-jailbreak: launch-time auto trigger enabled
